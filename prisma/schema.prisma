@@ -1,0 +1,205 @@
+// Prisma schema — 3NF relational model for AWS Cost Optimizer
+// Resource type-specific attributes live in 1:1 detail tables to avoid
+// nullable-column sprawl and transitive dependencies.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ResourceType {
+  EC2_INSTANCE
+  EBS_VOLUME
+  EIP
+  S3_BUCKET
+  IAM_USER
+}
+
+enum IssueCode {
+  IDLE_EC2        // 7-day avg CPU < 5%
+  UNATTACHED_EBS  // available state, paying storage fees
+  UNUSED_EIP      // unassociated public IP
+  STALE_ACCESS_KEY // IAM key older than 90 days
+  OVERSIZED_EC2   // CPU > 5% but < 20% — downsize candidate
+  S3_NO_LIFECYCLE // large bucket, no lifecycle/storage-class tiering
+}
+
+enum ScanStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum RecStatus {
+  OPEN
+  APPLIED
+  DISMISSED
+}
+
+model AwsAccount {
+  id         Int      @id @default(autoincrement())
+  accountAlias String @unique
+  accountId    String   // 12-digit AWS account id
+  roleArn      String
+  externalId   String
+  regionFilter String[] @default([]) // empty = all enabled regions
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  resources       Resource[]
+  scans           ScanRun[]
+  recommendations Recommendation[]
+
+  @@map("aws_accounts")
+}
+
+model Region {
+  code       String   @id // e.g. us-east-1
+  locality   String
+  optInStatus String  @default("enabled")
+  scans      ScanRegion[]
+
+  @@map("regions")
+}
+
+model ScanRun {
+  id          Int        @id @default(autoincrement())
+  accountId   Int
+  account     AwsAccount @relation(fields: [accountId], references: [id])
+  status      ScanStatus @default(PENDING)
+  startedAt   DateTime   @default(now())
+  finishedAt  DateTime?
+  error       String?
+  resourcesSeen Int      @default(0)
+  regions     ScanRegion[]
+  resources   Resource[]
+
+  @@index([accountId, startedAt])
+  @@map("scan_runs")
+}
+
+model ScanRegion {
+  scanId    Int
+  regionCode String
+  scan      ScanRun @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  region    Region  @relation(fields: [regionCode], references: [code])
+
+  @@id([scanId, regionCode])
+  @@map("scan_regions")
+}
+
+model Resource {
+  id           Int          @id @default(autoincrement())
+  resourceId   String       // AWS-assigned id / name
+  type         ResourceType
+  regionCode   String       @default("global") // 'global' for IAM/S3-list etc.
+  accountId    Int
+  account      AwsAccount   @relation(fields: [accountId], references: [id])
+  scanId       Int?
+  scan         ScanRun?     @relation(fields: [scanId], references: [id])
+  launchTime   DateTime?
+  monthlyCost  Decimal      @db.Decimal(12, 4) @default(0)
+  firstSeenAt  DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  dismissed    Boolean      @default(false) // excluded from savings totals
+
+  ec2  Ec2Detail?
+  ebs  EbsDetail?
+  eip  EipDetail?
+  s3   S3Detail?
+  iam  IamDetail?
+  recs Recommendation[]
+
+  @@unique([accountId, type, resourceId, regionCode])
+  @@index([accountId, type])
+  @@map("resources")
+}
+
+model Ec2Detail {
+  resourceId    Int     @id
+  resource      Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  instanceType  String
+  state         String
+  cpuAvgPercent Decimal @default(0) @db.Decimal(5, 2)
+  monitoringAvailable Boolean @default(false)
+
+  @@map("ec2_details")
+}
+
+model EbsDetail {
+  resourceId   Int     @id
+  resource     Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  volumeType   String
+  sizeGb       Int
+  state        String // in-use | available
+  attachedTo   String?
+
+  @@map("ebs_details")
+}
+
+model EipDetail {
+  resourceId  Int     @id
+  resource    Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  publicIp    String
+  associated  Boolean
+
+  @@map("eip_details")
+}
+
+model S3Detail {
+  resourceId    Int     @id
+  resource      Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  storageClass  String
+  sizeBytes     Decimal @default(0) @db.Decimal(20, 0)
+  objectCount   Decimal @default(0) @db.Decimal(20, 0)
+  hasLifecycle  Boolean @default(false)
+
+  @@map("s3_details")
+}
+
+model IamDetail {
+  resourceId     Int     @id
+  resource       Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  userName       String
+  accessKeyAgeDays Int   @default(0)
+  keyCount       Int     @default(0)
+
+  @@map("iam_details")
+}
+
+model Recommendation {
+  id            Int         @id @default(autoincrement())
+  issueCode     IssueCode
+  severity      String      @default("medium") // low | medium | high
+  title         String
+  detail        String
+  estimatedMonthlySaving Decimal @db.Decimal(12, 4) @default(0)
+  status        RecStatus   @default(OPEN)
+  resourceId    Int
+  resource      Resource    @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  accountId     Int
+  account       AwsAccount  @relation(fields: [accountId], references: [id])
+  createdAt     DateTime    @default(now())
+
+  @@unique([resourceId, issueCode])
+  @@index([accountId, status])
+  @@map("recommendations")
+}
+
+model PricingRule {
+  id          Int          @id @default(autoincrement())
+  type        ResourceType
+  key         String       // e.g. instance type "t3.medium", volume type "gp3"
+  regionCode  String       // '*' = global default
+  unit        String       // 'hour' | 'gb-month'
+  unitPrice   Decimal      @db.Decimal(10, 6)
+  note        String?
+
+  @@unique([type, key, regionCode])
+  @@map("pricing_rules")
+}
