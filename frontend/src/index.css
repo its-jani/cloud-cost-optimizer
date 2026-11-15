@@ -1,0 +1,79 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Base — dark SaaS canvas. No neon gradients, no glassmorphism. */
+:root {
+  color-scheme: dark;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+}
+
+html, body, #root { height: 100%; }
+body {
+  background-color: #0a0a0b; /* ink-950 */
+  color: #e4e4e7;             /* ink-200 */
+  font-feature-settings: 'cv02','cv03','cv04','cv11';
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Utility layer: shared interactive / reveal primitives.
+   Kept in @layer utilities so they compose with Tailwind classes. */
+@layer utilities {
+  .t-fast      { transition: all var(--dur-fast) var(--ease-in-out); }
+  .t-base      { transition: all var(--dur-base) var(--ease-in-out); }
+  .t-slow      { transition: all var(--dur-slow) var(--ease-out); }
+
+  /* Focus ring — always visible for keyboard users. */
+  .ring-focus:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px #0a0a0b, 0 0 0 4px #38bdf8;
+  }
+
+  /* Staggered list reveal — used on tables, cards, recommendations.
+   .reveal animates each row on mount; --i sets the stagger index. */
+  .reveal {
+    animation: reveal var(--dur-slow) var(--ease-out) both;
+    animation-delay: calc(var(--i, 0) * 40ms);
+  }
+  @keyframes reveal {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Count-up on cost numbers — subtle, non-distracting. */
+  .count-pulse { animation: countPulse 400ms var(--ease-out); }
+  @keyframes countPulse {
+    0%   { color: #38bdf8; }
+    100% { color: inherit; }
+  }
+
+  /* Row expand for tables. */
+  .expand {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows var(--dur-base) var(--ease-in-out);
+  }
+  .expand > div { overflow: hidden; }
+  .expand.is-open { grid-template-rows: 1fr; }
+}
+
+/* Subtle scrollbar for dense tables — matches zinc theme. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: #0a0a0b; }
+::-webkit-scrollbar-thumb { background: #27272a; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+
+/* Reduced-motion: disable all animation/transition, keep state-swap opacity for legibility. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .reveal { opacity: 1; transform: none; }
+}
