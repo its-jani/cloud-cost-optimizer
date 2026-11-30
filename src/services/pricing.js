@@ -4,9 +4,16 @@
 //   3. Falls back further to a small hard-coded rate map so the app is useful offline.
 //
 // All amounts are USD / month. CPU/metric data lives in Ec2Detail, not here.
+//
+// Cost Explorer integration
+// -------------------------
+// getCostAndUsage / fetchTotalSpend are implemented in ./costExplorer.js and
+// re-exported here so callers (routes, scanner) can reach them through a single
+// import.  See costExplorer.js for the graceful-fallback contract.
 const prisma = require('../config/prisma');
 const { clients, getSessionCredentials } = require('../config/aws');
 const { CECommands } = clients;
+const { getCostAndUsage, fetchTotalSpend } = require('./costExplorer');
 
 // Approximate on-demand list prices (USD). Kept intentionally small — the DB
 // PricingRule table is the source of truth; these are cold-start fallbacks.
@@ -139,4 +146,6 @@ module.exports = {
   estimate, estimateWithOverrides,
   estimateEc2, estimateEbs, estimateEip, estimateS3, estimateIam,
   ec2Hourly, lookupPricing, realMonthlyTotals, FALLBACK,
+  // Cost Explorer facade — implemented in ./costExplorer.js
+  getCostAndUsage, fetchTotalSpend,
 };

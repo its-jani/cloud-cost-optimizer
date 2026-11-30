@@ -76,6 +76,10 @@ model ScanRun {
   finishedAt  DateTime?
   error       String?
   resourcesSeen Int      @default(0)
+  /// Actual billed spend (USD) for the rolling 30-day window returned by
+  /// ce:GetCostAndUsage. NULL when Cost Explorer is disabled, the IAM policy
+  /// does not grant ce:GetCostAndUsage, or any other CE error occurs.
+  actualMonthlySpend Decimal? @db.Decimal(14, 2)
   regions     ScanRegion[]
   resources   Resource[]
 

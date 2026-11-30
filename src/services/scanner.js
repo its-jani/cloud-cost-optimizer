@@ -5,6 +5,7 @@ const prisma = require('../config/prisma');
 const { clients, getSessionCredentials, listActiveRegions } = require('../config/aws');
 const { EC2Commands, S3Commands, CWCommands, IAMCommands } = clients;
 const pricing = require('./pricing');
+const { fetchTotalSpend } = require('./costExplorer');
 
 const HOURS_PER_MONTH = 730;
 
@@ -216,9 +217,23 @@ async function runScan(accountId) {
 
     for (const row of rows) await upsertResource({ accountId, scanId: scan.id, row });
 
+    // Fetch actual billed spend from Cost Explorer.  This runs after all
+    // resource upserts so a CE failure never aborts the resource scan.
+    // Returns null if CE is disabled, the role lacks ce:GetCostAndUsage,
+    // or any other error occurs — the scan still completes successfully.
+    const actualMonthlySpend = await fetchTotalSpend(account);
+
     const finished = await prisma.scanRun.update({
       where: { id: scan.id },
-      data: { status: 'COMPLETED', finishedAt: new Date(), resourcesSeen: rows.length },
+      data: {
+        status: 'COMPLETED',
+        finishedAt: new Date(),
+        resourcesSeen: rows.length,
+        // Prisma accepts null to leave the column NULL; undefined would be
+        // omitted from the SET clause which has the same effect, but being
+        // explicit keeps the intent clear.
+        actualMonthlySpend: actualMonthlySpend !== null ? actualMonthlySpend : null,
+      },
     });
     return finished;
   } catch (err) {
