@@ -20,3 +20,9 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Terraform – never commit state files or the provider cache
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
