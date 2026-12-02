@@ -1,5 +1,5 @@
-// Scan trigger + status. Runs synchronously and (after success) rebuilds
-// OPEN recommendations for the account.
+// Scan trigger + status. Starts scans asynchronously (202 Accepted), rebuilds
+// OPEN recommendations upon completion, and exposes a status polling endpoint.
 const express = require('express');
 const prisma = require('../config/prisma');
 const { runScan } = require('../services/scanner');
@@ -32,14 +32,86 @@ async function rebuildRecommendations(accountId) {
   return found.length;
 }
 
-// POST /api/scan/:accountId — start (and await) a scan.
-router.post('/:accountId', async (req, res, next) => {
+async function startScan(rawAccountId, res, next) {
   try {
-    const accountId = Number(req.params.accountId);
-    const scan = await runScan(accountId);
-    const recCount = await rebuildRecommendations(accountId);
-    res.json({ scan, recommendationsEvaluated: recCount });
-  } catch (err) { next(err); }
+    const accountId = Number(rawAccountId);
+    if (!Number.isInteger(accountId) || accountId <= 0) {
+      return res.status(400).json({ error: 'valid accountId is required' });
+    }
+
+    const account = await prisma.awsAccount.findUnique({ where: { id: accountId } });
+    if (!account) {
+      return res.status(404).json({ error: 'account not found' });
+    }
+
+    const scan = await prisma.scanRun.create({
+      data: { accountId, status: 'RUNNING' },
+    });
+
+    // Execute scan asynchronously in the background without blocking the 202 response.
+    Promise.resolve()
+      .then(() => runScan(accountId, scan.id, {
+        onBeforeComplete: () => rebuildRecommendations(accountId),
+      }))
+      .catch(async (err) => {
+        console.error(`[scan] background scan ${scan.id} failed:`, err);
+        if (!err?._scanMarkedFailed) {
+          await prisma.scanRun.update({
+            where: { id: scan.id },
+            data: {
+              status: 'FAILED',
+              finishedAt: new Date(),
+              error: String(err?.message || err),
+            },
+          }).catch((updateErr) => {
+            console.error(`[scan] failed to mark scan ${scan.id} as FAILED:`, updateErr);
+          });
+        }
+      });
+
+    return res.status(202).json({ scanRunId: scan.id, status: scan.status });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// POST /api/scan — start a scan asynchronously (accountId in body).
+router.post('/', (req, res, next) => startScan(req.body?.accountId, res, next));
+
+// POST /api/scan/:accountId — start a scan asynchronously (accountId in path).
+router.post('/:accountId', (req, res, next) => startScan(req.params.accountId, res, next));
+
+// GET /api/scan/:id/status — poll status of a ScanRun.
+router.get('/:id/status', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'valid scanRunId is required' });
+    }
+
+    const scan = await prisma.scanRun.findUnique({
+      where: { id },
+      include: { regions: true },
+    });
+    if (!scan) {
+      return res.status(404).json({ error: 'scan run not found' });
+    }
+
+    return res.json({
+      scanRunId: scan.id,
+      id: scan.id,
+      accountId: scan.accountId,
+      status: scan.status,
+      startedAt: scan.startedAt,
+      finishedAt: scan.finishedAt,
+      error: scan.error,
+      resourcesSeen: scan.resourcesSeen,
+      actualMonthlySpend: scan.actualMonthlySpend,
+      regions: scan.regions,
+    });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 // GET /api/scan/:accountId/runs — recent scans.

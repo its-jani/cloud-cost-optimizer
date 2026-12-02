@@ -180,19 +180,36 @@ async function upsertResource({ accountId, scanId, row }) {
 }
 
 // -------- Orchestrator --------
-async function runScan(accountId) {
+async function runScan(accountId, scanRunId = null, { onBeforeComplete } = {}) {
   const account = await prisma.awsAccount.findUnique({ where: { id: accountId } });
-  if (!account) throw new Error('account not found');
-  const scan = await prisma.scanRun.create({ data: { accountId, status: 'RUNNING' } });
+  let scanId = scanRunId;
+
+  if (!account) {
+    const err = new Error('account not found');
+    if (scanId) {
+      await prisma.scanRun.update({
+        where: { id: scanId },
+        data: { status: 'FAILED', finishedAt: new Date(), error: err.message },
+      });
+      err._scanMarkedFailed = true;
+    }
+    throw err;
+  }
+
+  if (!scanId) {
+    const scan = await prisma.scanRun.create({ data: { accountId, status: 'RUNNING' } });
+    scanId = scan.id;
+  }
+
   try {
     const creds = await getSessionCredentials(account);
     const regions = account.regionFilter?.length ? account.regionFilter : await listActiveRegions(account);
-    await prisma.scanRegion.createMany({
-      data: regions.map((code) => ({ scanId: scan.id, regionCode: code })),
-      skipDuplicates: true,
-    });
     await prisma.region.createMany({
       data: regions.map((code) => ({ code, locality: code })),
+      skipDuplicates: true,
+    });
+    await prisma.scanRegion.createMany({
+      data: regions.map((code) => ({ scanId, regionCode: code })),
       skipDuplicates: true,
     });
 
@@ -215,7 +232,7 @@ async function runScan(accountId) {
     const [s3, iam] = await Promise.all([fetchS3(creds), fetchIam(creds)]);
     rows.push(...s3, ...iam);
 
-    for (const row of rows) await upsertResource({ accountId, scanId: scan.id, row });
+    for (const row of rows) await upsertResource({ accountId, scanId, row });
 
     // Fetch actual billed spend from Cost Explorer.  This runs after all
     // resource upserts so a CE failure never aborts the resource scan.
@@ -223,8 +240,12 @@ async function runScan(accountId) {
     // or any other error occurs — the scan still completes successfully.
     const actualMonthlySpend = await fetchTotalSpend(account);
 
+    if (typeof onBeforeComplete === 'function') {
+      await onBeforeComplete();
+    }
+
     const finished = await prisma.scanRun.update({
-      where: { id: scan.id },
+      where: { id: scanId },
       data: {
         status: 'COMPLETED',
         finishedAt: new Date(),
@@ -238,9 +259,10 @@ async function runScan(accountId) {
     return finished;
   } catch (err) {
     await prisma.scanRun.update({
-      where: { id: scan.id },
-      data: { status: 'FAILED', finishedAt: new Date(), error: String(err.message || err) },
+      where: { id: scanId },
+      data: { status: 'FAILED', finishedAt: new Date(), error: String(err?.message || err) },
     });
+    if (err && typeof err === 'object') err._scanMarkedFailed = true;
     throw err;
   }
 }
