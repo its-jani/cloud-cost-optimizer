@@ -8,5 +8,6 @@ router.use('/scan', require('./scan'));
 router.use('/resources', require('./resources'));
 router.use('/recommendations', require('./recommendations'));
 router.use('/summary', require('./summary'));
+router.use('/export', require('./export'));
 
 module.exports = router;
