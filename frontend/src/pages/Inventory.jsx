@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, Download } from 'lucide-react';
 import DataTable from '../components/DataTable.jsx';
 import Badge from '../components/Badge.jsx';
 import ErrorBanner from '../components/ErrorBanner.jsx';
-import { api } from '../lib/api.js';
+import { api, downloadCsv } from '../lib/api.js';
 import { useAccount } from '../lib/useAccount.jsx';
 import { money2, date, bytes } from '../lib/format.js';
 
@@ -21,8 +21,7 @@ export default function Inventory() {
     if (!current) return;
     setBusy(true); setErr(null);
     try {
-      const params = { accountId: current.id, limit: 500, ...filters };
-      Object.keys(params).forEach((k) => !params[k] && delete params[k]);
+      const params = { accountId: current.id, limit: 500, type: filters.type, region: filters.region };
       const [{ resources }, { regions }] = await Promise.all([
         api.resources(params),
         api.regions({ accountId: current.id }),
@@ -57,12 +56,12 @@ export default function Inventory() {
 
   return (
     <div className="space-y-4">
-      <header className="flex items-center justify-between">
+      <header className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-ink-100">Inventory</h1>
           <p className="text-sm text-ink-400 mt-0.5">Cross-region compute, storage, network, and identity resources.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap justify-end">
           <select
             value={filters.type}
             onChange={(e) => setFilters({ ...filters, type: e.target.value })}
@@ -87,6 +86,13 @@ export default function Inventory() {
               className="w-56 bg-ink-900 border border-zinc-800 rounded-md pl-7 pr-2 py-1.5 text-sm text-ink-100 placeholder-ink-500 t-fast ring-focus"
             />
           </div>
+          <button
+            onClick={() => current && downloadCsv(api.exportInventoryUrl({ accountId: current.id }), 'inventory.csv')}
+            disabled={!current}
+            className="inline-flex items-center gap-2 rounded-md border border-zinc-800 hover:border-zinc-700 bg-ink-900 px-3 py-1.5 text-sm text-ink-200 disabled:opacity-50 t-fast ring-focus"
+          >
+            <Download size={14} /> Export CSV
+          </button>
         </div>
       </header>
 

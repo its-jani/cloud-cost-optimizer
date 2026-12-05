@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Check, X, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, X, RotateCcw, RefreshCw, Download } from 'lucide-react';
 import Badge from '../components/Badge.jsx';
 import ErrorBanner from '../components/ErrorBanner.jsx';
-import { api } from '../lib/api.js';
+import { api, downloadCsv } from '../lib/api.js';
 import { useAccount } from '../lib/useAccount.jsx';
 import { money2 } from '../lib/format.js';
 
@@ -13,6 +13,10 @@ export default function Recommendations() {
   const [tab, setTab] = useState('OPEN');
   const [rows, setRows] = useState([]);
   const [err, setErr] = useState(null);
+  const [scanStatus, setScanStatus] = useState(null);
+  const pollRef = useRef(null);
+
+  const stopPoll = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
 
   const load = async () => {
     if (!current) return;
@@ -23,7 +27,28 @@ export default function Recommendations() {
     } catch (e) { setErr(e.message); }
   };
 
-  useEffect(() => { load(); }, [current?.id, tab]);
+  useEffect(() => { load(); return stopPoll; }, [current?.id, tab]);
+
+  const runScan = async () => {
+    if (!current) return;
+    stopPoll();
+    setErr(null); setScanStatus('RUNNING');
+    try {
+      const res = await api.runScan(current.id);
+      const id = res?.scanRunId;
+      if (!id) { await load(); setScanStatus(null); return; }
+      pollRef.current = setInterval(async () => {
+        try {
+          const s = await api.getScanStatus(id);
+          if (s.status === 'RUNNING') { setScanStatus('RUNNING'); return; }
+          stopPoll();
+          setScanStatus(s.status);
+          if (s.status === 'FAILED') setErr(s.error || 'Scan failed');
+          await load();
+        } catch (e) { stopPoll(); setScanStatus('FAILED'); setErr(e.message); }
+      }, 2000);
+    } catch (e) { setErr(e.message); setScanStatus('FAILED'); }
+  };
 
   const patch = async (id, status) => {
     try { await api.updateRec(id, status); await load(); } catch (e) { setErr(e.message); }
@@ -33,25 +58,48 @@ export default function Recommendations() {
 
   return (
     <div className="space-y-4">
-      <header className="flex items-end justify-between">
+      <header className="flex items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-ink-100">Opportunities</h1>
           <p className="text-sm text-ink-400 mt-0.5">
             {money2(total)} recoverable · {rows.length} {tab.toLowerCase()} items
           </p>
+          {scanStatus === 'RUNNING' && (
+            <p className="text-xs text-accent mt-1 inline-flex items-center gap-2">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
+              Scan running… refreshing when complete.
+            </p>
+          )}
         </div>
-        <div className="inline-flex rounded-md border border-zinc-800 bg-ink-900 p-0.5">
-          {TABS.map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`px-3 py-1 text-xs uppercase tracking-wider rounded t-fast ${
-                tab === t ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-100'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-md border border-zinc-800 bg-ink-900 p-0.5">
+            {TABS.map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={`px-3 py-1 text-xs uppercase tracking-wider rounded t-fast ${
+                  tab === t ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-100'
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => current && downloadCsv(api.exportRecommendationsUrl({ accountId: current.id, status: tab }), `recommendations-${tab.toLowerCase()}.csv`)}
+            disabled={!current}
+            className="inline-flex items-center gap-2 rounded-md border border-zinc-800 hover:border-zinc-700 bg-ink-900 px-3 py-1.5 text-sm text-ink-200 disabled:opacity-50 t-fast ring-focus"
+          >
+            <Download size={14} /> Export CSV
+          </button>
+          <button
+            onClick={runScan}
+            disabled={!current || scanStatus === 'RUNNING'}
+            className="inline-flex items-center gap-2 rounded-md bg-accent hover:bg-accent-focus disabled:opacity-50 text-ink-950 font-medium px-3 py-1.5 text-sm t-fast ring-focus"
+          >
+            <RefreshCw size={14} className={scanStatus === 'RUNNING' ? 'animate-spin' : ''} />
+            {scanStatus === 'RUNNING' ? 'Scanning…' : 'Run scan'}
+          </button>
         </div>
       </header>
 

@@ -16,6 +16,12 @@ async function req(path, opts = {}) {
   return res.status === 204 ? null : res.json();
 }
 
+function qs(params = {}) {
+  const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null));
+  const s = new URLSearchParams(clean).toString();
+  return s ? `?${s}` : '';
+}
+
 export const api = {
   // Auth
   connect: (body) => req('/auth/connect', { method: 'POST', body }),
@@ -25,15 +31,29 @@ export const api = {
   // Scan
   runScan: (accountId) => req(`/scan/${accountId}`, { method: 'POST' }),
   scanRuns: (accountId) => req(`/scan/${accountId}/runs`),
+  getScanStatus: (scanRunId) => req(`/scan/${scanRunId}/status`),
 
   // Inventory
-  resources: (params = {}) => req(`/resources?${new URLSearchParams(params)}`),
-  regions: (params = {}) => req(`/resources/regions?${new URLSearchParams(params)}`),
+  resources: (params = {}) => req(`/resources${qs(params)}`),
+  regions: (params = {}) => req(`/resources/regions${qs(params)}`),
 
   // Recommendations
-  recommendations: (params = {}) => req(`/recommendations?${new URLSearchParams(params)}`),
+  recommendations: (params = {}) => req(`/recommendations${qs(params)}`),
   updateRec: (id, status) => req(`/recommendations/${id}`, { method: 'PATCH', body: { status } }),
 
   // Summary
-  summary: (params = {}) => req(`/summary?${new URLSearchParams(params)}`),
+  summary: (params = {}) => req(`/summary${qs(params)}`),
+
+  // Exports (CSV download URLs)
+  exportInventoryUrl: (params = {}) => `${BASE}/export/inventory.csv${qs(params)}`,
+  exportRecommendationsUrl: (params = {}) => `${BASE}/export/recommendations.csv${qs(params)}`,
 };
+
+export function downloadCsv(url, filename) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}

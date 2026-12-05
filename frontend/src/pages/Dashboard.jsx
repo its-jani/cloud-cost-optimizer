@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { RefreshCw, CircleDollarSign, AlertTriangle, Boxes, Lightbulb } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { RefreshCw, Boxes, Lightbulb } from 'lucide-react';
 import MetricCard from '../components/MetricCard.jsx';
 import SpendArea from '../components/charts/SpendArea.jsx';
 import RegionBar from '../components/charts/RegionBar.jsx';
@@ -16,6 +16,10 @@ export default function Dashboard() {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+  const [scanStatus, setScanStatus] = useState(null); // RUNNING | COMPLETED | FAILED | null
+  const pollRef = useRef(null);
+
+  const stopPoll = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
 
   const load = async () => {
     if (!current) { setData(null); return; }
@@ -25,14 +29,28 @@ export default function Dashboard() {
     finally { setBusy(false); }
   };
 
-  useEffect(() => { load(); }, [current?.id]);
+  useEffect(() => { load(); return stopPoll; }, [current?.id]);
 
   const runScan = async () => {
     if (!current) return;
-    setBusy(true); setErr(null);
-    try { await api.runScan(current.id); await load(); }
-    catch (e) { setErr(e.message); }
-    finally { setBusy(false); }
+    stopPoll();
+    setBusy(true); setErr(null); setScanStatus('RUNNING');
+    try {
+      const res = await api.runScan(current.id);
+      const id = res?.scanRunId;
+      if (!id) { await load(); setScanStatus(null); return; }
+      pollRef.current = setInterval(async () => {
+        try {
+          const s = await api.getScanStatus(id);
+          if (s.status === 'RUNNING') { setScanStatus('RUNNING'); return; }
+          stopPoll();
+          setScanStatus(s.status);
+          if (s.status === 'FAILED') setErr(s.error || 'Scan failed');
+          await load();
+          setBusy(false);
+        } catch (e) { stopPoll(); setScanStatus('FAILED'); setErr(e.message); setBusy(false); }
+      }, 2000);
+    } catch (e) { setErr(e.message); setScanStatus('FAILED'); setBusy(false); }
   };
 
   if (!accounts.length) {
@@ -56,6 +74,15 @@ export default function Dashboard() {
           <p className="text-sm text-ink-400 mt-0.5">
             {current?.accountAlias} · {t.resources || 0} resources · cross-region scan
           </p>
+          {scanStatus === 'RUNNING' && (
+            <p className="text-xs text-accent mt-1 inline-flex items-center gap-2">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
+              Scan running… refreshing when complete.
+            </p>
+          )}
+          {scanStatus === 'COMPLETED' && !busy && (
+            <p className="text-xs text-emerald-400 mt-1">Scan completed.</p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -66,10 +93,11 @@ export default function Dashboard() {
           </button>
           <button
             onClick={runScan}
-            disabled={busy || !current}
+            disabled={scanStatus === 'RUNNING' || !current}
             className="inline-flex items-center gap-2 rounded-md bg-accent hover:bg-accent-focus disabled:opacity-50 text-ink-950 font-medium px-3 py-1.5 text-sm t-fast ring-focus"
           >
-            <RefreshCw size={14} className={busy ? 'animate-spin' : ''} /> Run scan
+            <RefreshCw size={14} className={scanStatus === 'RUNNING' ? 'animate-spin' : ''} />
+            {scanStatus === 'RUNNING' ? 'Scanning…' : 'Run scan'}
           </button>
         </div>
       </header>
