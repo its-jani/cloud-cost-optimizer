@@ -60,6 +60,75 @@ test('evaluateResource derives severity dynamically from each rule saving', () =
   assert.equal(evaluateResource(idleEc2(10))[0].severity, 'LOW');
 });
 
+test('IDLE_EC2 flags running instances averaging under 5% CPU', () => {
+  const [rec] = evaluateResource(idleEc2(120));
+  assert.equal(rec.issueCode, 'IDLE_EC2');
+  assert.equal(rec.saving, 120);
+  assert.equal(rec.severity, 'HIGH');
+});
+
+test('IDLE_EC2 requires running state, monitoring, and sub-5% CPU', () => {
+  const busy = idleEc2(120);
+  busy.ec2.cpuAvgPercent = 5;
+  assert.equal(evaluateResource(busy).some((r) => r.issueCode === 'IDLE_EC2'), false);
+
+  const unmonitored = idleEc2(120);
+  unmonitored.ec2.monitoringAvailable = false;
+  assert.equal(evaluateResource(unmonitored).length, 0);
+
+  const stopped = idleEc2(120);
+  stopped.ec2.state = 'stopped';
+  assert.equal(evaluateResource(stopped).length, 0);
+});
+
+test('UNATTACHED_EBS flags available volumes and prices the monthly cost', () => {
+  const [rec] = evaluateResource({
+    resourceId: 'vol-test',
+    type: 'EBS_VOLUME',
+    regionCode: 'us-east-1',
+    monthlyCost: 10,
+    ebs: { state: 'available', sizeGb: 100, volumeType: 'gp3' },
+  });
+  assert.equal(rec.issueCode, 'UNATTACHED_EBS');
+  assert.equal(rec.saving, 10);
+  assert.equal(rec.severity, 'LOW');
+});
+
+test('UNATTACHED_EBS ignores volumes that are attached', () => {
+  const resource = {
+    resourceId: 'vol-attached',
+    type: 'EBS_VOLUME',
+    regionCode: 'us-east-1',
+    monthlyCost: 10,
+    ebs: { state: 'in-use', sizeGb: 100, volumeType: 'gp3' },
+  };
+  assert.equal(evaluateResource(resource).length, 0);
+});
+
+test('UNUSED_EIP flags unassociated addresses', () => {
+  const [rec] = evaluateResource({
+    resourceId: 'eipalloc-test',
+    type: 'EIP',
+    regionCode: 'us-east-1',
+    monthlyCost: 3.6,
+    eip: { publicIp: '203.0.113.10', associated: false },
+  });
+  assert.equal(rec.issueCode, 'UNUSED_EIP');
+  assert.equal(rec.saving, 3.6);
+  assert.equal(rec.severity, 'LOW');
+});
+
+test('UNUSED_EIP ignores associated addresses', () => {
+  const resource = {
+    resourceId: 'eipalloc-attached',
+    type: 'EIP',
+    regionCode: 'us-east-1',
+    monthlyCost: 3.6,
+    eip: { publicIp: '203.0.113.10', associated: true },
+  };
+  assert.equal(evaluateResource(resource).length, 0);
+});
+
 test('OLD_EBS_SNAPSHOTS flags snapshots older than 90 days', () => {
   const [rec] = evaluateResource(snapshot({ ageDays: 120, monthlyCost: 60 }));
   assert.equal(rec.issueCode, 'OLD_EBS_SNAPSHOTS');
