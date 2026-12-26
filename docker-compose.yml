@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-costopt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-costopt-demo-password}
+      POSTGRES_DB: ${POSTGRES_DB:-cloud_optimizer}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-costopt} -d ${POSTGRES_DB:-cloud_optimizer}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./prisma/migrations/0001_init/migration.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./prisma/migrations/0002_scan_run_actual_spend/migration.sql:/docker-entrypoint-initdb.d/02_actual_spend.sql:ro
+    ports:
+      - "5432:5432"
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-costopt}:${POSTGRES_PASSWORD:-costopt-demo-password}@db:5432/${POSTGRES_DB:-cloud_optimizer}?schema=public
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "5000:5000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+volumes:
+  postgres_data:
