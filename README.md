@@ -4,6 +4,8 @@
 
 A non-custodial AWS cost visibility and optimization tool. It connects to customer AWS accounts via cross-account `sts:AssumeRole` (External ID), scans resources, estimates monthly waste, and surfaces actionable recommendations.
 
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design details: STS AssumeRole + ExternalId trust flow, async HTTP 202 scanning and backoff, 3NF data model, FinOps scoring rules, and REST endpoints.
+
 ## Architecture Overview
 
 - **Frontend (`frontend/`)** — React + Vite SPA (Tailwind). Talks to the API via `/api`. Built as static assets and served by Nginx in production (`frontend/nginx.conf` also reverse-proxies `/api` to the backend service).
@@ -13,6 +15,18 @@ A non-custodial AWS cost visibility and optimization tool. It connects to custom
 - **Platform hosting (`infra/terraform/platform/`)** — AWS Terraform stack: VPC (2 AZs, public + private subnets, NAT), RDS PostgreSQL 16 (private, encrypted), ECR (backend/frontend), ECS Fargate cluster + 2 services behind an ALB. ALB routes `/api/*` -> backend target group (port 5000, health `/api/health`) and `/*` -> frontend Nginx target group (port 80). DB credentials are stored in Secrets Manager and injected as `DATABASE_URL`. ECS services use deployment circuit breaker with rollback; the backend task role has `sts:AssumeRole` permission for customer roles.
 
 ## Local Development
+
+### One-command local stack (Docker)
+
+Requires Docker with Compose. The stack uses placeholder demo credentials from `.env.example` by default; no real credentials are needed.
+
+```bash
+docker compose up --build
+```
+
+- Frontend (Nginx): http://localhost:3000
+- Backend API: http://localhost:5000/api/health
+- PostgreSQL 16: localhost:5432 (schema migrations applied on first start with a fresh volume)
 
 ### Prerequisites
 - Node.js 20+
