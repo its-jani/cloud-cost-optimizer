@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- build: install production deps and generate Prisma client ---
-FROM node:20-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
@@ -9,7 +9,7 @@ COPY prisma ./prisma
 RUN npx --yes prisma@6.16.2 generate
 
 # --- runtime ---
-FROM node:20-alpine AS runtime
+FROM node:26-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 # openssl needed by Prisma query engine on alpine
