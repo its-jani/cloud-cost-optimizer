@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- build: compile React SPA ---
-FROM node:20-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
